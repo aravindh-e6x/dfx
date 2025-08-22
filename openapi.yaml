@@ -1,0 +1,533 @@
+openapi: 3.0.3
+info:
+  title: DFX - HTTP SQL Query Engine API
+  description: |
+    DFX is a high-performance HTTP API server built on Apache DataFusion, providing SQL query 
+    capabilities over various data formats (Parquet, CSV, JSON) with support for distributed 
+    query execution.
+    
+    ## Features
+    - Execute SQL queries against files or registered tables
+    - Support for Parquet, CSV, JSON, and Arrow formats
+    - Query files from S3, GCS, Azure, or local filesystem
+    - Distributed query execution with automatic partitioning
+    - Async job execution for long-running queries
+  version: 1.0.0
+  contact:
+    name: DFX Support
+    email: support@dfx.io
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+
+servers:
+  - url: http://localhost:3000
+    description: Local development server
+  - url: http://localhost:80
+    description: Local Docker with load balancer
+  - url: https://api.dfx.io
+    description: Production server
+
+tags:
+  - name: Health
+    description: Health check and monitoring endpoints
+  - name: Query
+    description: SQL query execution endpoints
+  - name: Tables
+    description: Table management endpoints
+  - name: Jobs
+    description: Asynchronous job management endpoints
+
+paths:
+  /health:
+    get:
+      tags:
+        - Health
+      summary: Health check
+      description: Returns the health status of the DFX service
+      operationId: getHealth
+      responses:
+        '200':
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+              example:
+                status: healthy
+                version: "1.0.0"
+                uptime_seconds: 3600
+
+  /metrics:
+    get:
+      tags:
+        - Health
+      summary: Get metrics
+      description: Returns Prometheus-compatible metrics for monitoring
+      operationId: getMetrics
+      responses:
+        '200':
+          description: Metrics in Prometheus format
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: |
+                # HELP dfx_queries_total Total number of queries executed
+                # TYPE dfx_queries_total counter
+                dfx_queries_total 1234
+                # HELP dfx_query_duration_seconds Query execution duration
+                # TYPE dfx_query_duration_seconds histogram
+                dfx_query_duration_seconds_bucket{le="0.1"} 100
+
+  /query:
+    post:
+      tags:
+        - Query
+      summary: Execute SQL query
+      description: |
+        Execute a SQL query against files or registered tables.
+        
+        Files can be referenced directly in SQL using single quotes:
+        - Local: `'path/to/file.parquet'`
+        - S3: `'s3://bucket/path/file.parquet'`
+        - Glob: `'data/*.parquet'`
+        
+        Registered tables can be referenced by name without quotes.
+      operationId: executeQuery
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QueryRequest'
+            examples:
+              simple:
+                summary: Simple query
+                value:
+                  sql: "SELECT * FROM 'data.parquet' LIMIT 10"
+                  format: json
+              aggregation:
+                summary: Aggregation query
+                value:
+                  sql: "SELECT payment_type, COUNT(*) as count FROM nyc_taxi GROUP BY payment_type"
+                  format: json
+              join:
+                summary: Join query
+                value:
+                  sql: "SELECT u.*, o.total FROM 'users.csv' u JOIN 'orders.parquet' o ON u.id = o.user_id"
+                  format: csv
+      responses:
+        '200':
+          description: Query executed successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueryResponse'
+            text/csv:
+              schema:
+                type: string
+            application/arrow:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /table:
+    post:
+      tags:
+        - Tables
+      summary: Register table
+      description: |
+        Register a file as a named table for easier querying.
+        Once registered, the table can be referenced by name in SQL queries.
+      operationId: registerTable
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterTableRequest'
+            example:
+              name: nyc_taxi
+              location: nyc.parquet
+              file_type: parquet
+      responses:
+        '201':
+          description: Table registered successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TableInfo'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          description: Table already exists
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /tables:
+    get:
+      tags:
+        - Tables
+      summary: List tables
+      description: Returns a list of all registered table names
+      operationId: listTables
+      responses:
+        '200':
+          description: List of table names
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: string
+              example: ["nyc_taxi", "users", "orders"]
+
+  /table/{name}:
+    get:
+      tags:
+        - Tables
+      summary: Get table info
+      description: Returns detailed information about a specific table including schema
+      operationId: getTableInfo
+      parameters:
+        - name: name
+          in: path
+          required: true
+          description: Table name
+          schema:
+            type: string
+          example: nyc_taxi
+      responses:
+        '200':
+          description: Table information
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TableInfo'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    
+    delete:
+      tags:
+        - Tables
+      summary: Delete table
+      description: Remove a table from the catalog (does not delete the underlying file)
+      operationId: deleteTable
+      parameters:
+        - name: name
+          in: path
+          required: true
+          description: Table name
+          schema:
+            type: string
+          example: nyc_taxi
+      responses:
+        '204':
+          description: Table deleted successfully
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /job:
+    post:
+      tags:
+        - Jobs
+      summary: Submit async job
+      description: |
+        Submit a query for asynchronous execution. Useful for long-running queries.
+        Returns a job ID that can be used to check status and retrieve results.
+      operationId: submitJob
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/JobRequest'
+            example:
+              sql: "SELECT * FROM large_table WHERE complex_condition"
+              format: parquet
+      responses:
+        '202':
+          description: Job accepted for execution
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobSubmitResponse'
+              example:
+                job_id: "550e8400-e29b-41d4-a716-446655440000"
+                status: "queued"
+        '400':
+          $ref: '#/components/responses/BadRequest'
+
+  /job/{id}:
+    get:
+      tags:
+        - Jobs
+      summary: Get job status
+      description: |
+        Check the status of an async job and retrieve results if complete.
+        
+        Job statuses:
+        - `queued`: Job is waiting to be executed
+        - `running`: Job is currently executing
+        - `completed`: Job finished successfully, results available
+        - `failed`: Job failed with an error
+      operationId: getJobStatus
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Job ID
+          schema:
+            type: string
+            format: uuid
+          example: "550e8400-e29b-41d4-a716-446655440000"
+      responses:
+        '200':
+          description: Job status and results (if complete)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobStatus'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    
+    delete:
+      tags:
+        - Jobs
+      summary: Cancel job
+      description: Cancel a running job or remove completed job results
+      operationId: cancelJob
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Job ID
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Job cancelled/removed successfully
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+components:
+  schemas:
+    HealthResponse:
+      type: object
+      required:
+        - status
+      properties:
+        status:
+          type: string
+          enum: [healthy, unhealthy]
+        version:
+          type: string
+        uptime_seconds:
+          type: integer
+          format: int64
+
+    QueryRequest:
+      type: object
+      required:
+        - sql
+      properties:
+        sql:
+          type: string
+          description: SQL query to execute
+          example: "SELECT * FROM table WHERE condition"
+        format:
+          type: string
+          enum: [json, csv, arrow, parquet]
+          default: json
+          description: Response format
+        limit:
+          type: integer
+          format: int32
+          description: Maximum number of rows to return
+          example: 1000
+
+    QueryResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            type: object
+          description: Query results (for JSON format)
+        metadata:
+          $ref: '#/components/schemas/QueryMetadata'
+
+    QueryMetadata:
+      type: object
+      properties:
+        row_count:
+          type: integer
+          format: int64
+        execution_time_ms:
+          type: integer
+          format: int64
+        bytes_scanned:
+          type: integer
+          format: int64
+
+    RegisterTableRequest:
+      type: object
+      required:
+        - name
+        - location
+        - file_type
+      properties:
+        name:
+          type: string
+          description: Table name
+          example: nyc_taxi
+        location:
+          type: string
+          description: File path or URL
+          example: "nyc.parquet"
+        file_type:
+          type: string
+          enum: [parquet, csv, json]
+          description: File format
+
+    TableInfo:
+      type: object
+      properties:
+        name:
+          type: string
+        location:
+          type: string
+        file_type:
+          type: string
+        schema:
+          $ref: '#/components/schemas/TableSchema'
+        created_at:
+          type: string
+          format: date-time
+
+    TableSchema:
+      type: object
+      properties:
+        fields:
+          type: array
+          items:
+            $ref: '#/components/schemas/FieldSchema'
+
+    FieldSchema:
+      type: object
+      properties:
+        name:
+          type: string
+        type:
+          type: string
+          description: Arrow data type
+          example: "Int32"
+        nullable:
+          type: boolean
+
+    JobRequest:
+      type: object
+      required:
+        - sql
+      properties:
+        sql:
+          type: string
+          description: SQL query to execute
+        format:
+          type: string
+          enum: [json, csv, arrow, parquet]
+          default: json
+        partition:
+          type: boolean
+          default: false
+          description: Enable distributed execution
+
+    JobSubmitResponse:
+      type: object
+      properties:
+        job_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [queued, running]
+
+    JobStatus:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [queued, running, completed, failed]
+        created_at:
+          type: string
+          format: date-time
+        started_at:
+          type: string
+          format: date-time
+        completed_at:
+          type: string
+          format: date-time
+        result:
+          type: object
+          description: Query results (only when status is completed)
+        error:
+          type: string
+          description: Error message (only when status is failed)
+        metadata:
+          $ref: '#/components/schemas/QueryMetadata'
+
+    ErrorResponse:
+      type: object
+      required:
+        - error
+      properties:
+        error:
+          type: string
+          description: Error message
+        details:
+          type: object
+          description: Additional error details
+
+  responses:
+    BadRequest:
+      description: Invalid request
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: "Invalid SQL syntax"
+            details:
+              line: 1
+              column: 15
+
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: "Table not found"
+
+    InternalError:
+      description: Internal server error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: "Internal server error"
+            details:
+              message: "Failed to execute query"

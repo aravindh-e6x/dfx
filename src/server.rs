@@ -90,6 +90,8 @@ pub async fn start_server(config: DfxConfig) -> Result<()> {
     let listener = tokio::net::TcpListener::bind(addr).await
         .map_err(|e| crate::error::DfxError::Io(e))?;
     
+    info!("DFX server listening on {}", addr);
+    
     // Run the server
     axum::serve(listener, app)
         .await

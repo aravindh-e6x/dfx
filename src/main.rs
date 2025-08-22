@@ -1,7 +1,10 @@
+mod catalog;
 mod config;
 mod engine;
 mod error;
 mod handlers;
+mod handlers_v2;
+mod jobs;
 mod models;
 mod server;
 mod storage;

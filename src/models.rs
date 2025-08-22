@@ -55,7 +55,7 @@ pub enum QueryStatus {
     Failed,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Clone)]
 #[serde(untagged)]
 pub enum QueryData {
     Json(Vec<serde_json::Value>),
@@ -63,7 +63,7 @@ pub enum QueryData {
     Arrow(Vec<u8>),
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Clone)]
 pub struct QueryMetadata {
     pub row_count: usize,
     pub execution_time_ms: u64,

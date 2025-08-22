@@ -1,3 +1,4 @@
+use crate::catalog::TableCatalog;
 use crate::config::DataFusionConfig;
 use crate::error::{DfxError, Result};
 use crate::models::{QueryData, QueryMetadata, ResponseFormat};
@@ -20,6 +21,7 @@ pub struct QueryEngine {
     storage_registry: Arc<StorageRegistry>,
     config: DataFusionConfig,
     runtime: Arc<RuntimeEnv>,
+    catalog: Option<Arc<TableCatalog>>,
 }
 
 impl QueryEngine {
@@ -32,7 +34,13 @@ impl QueryEngine {
             storage_registry,
             config,
             runtime,
+            catalog: None,
         })
+    }
+
+    pub fn with_catalog(mut self, catalog: Arc<TableCatalog>) -> Self {
+        self.catalog = Some(catalog);
+        self
     }
 
     pub async fn execute_query(
@@ -98,6 +106,23 @@ impl QueryEngine {
     }
 
     async fn auto_register_tables(&self, ctx: &SessionContext, sql: &str) -> Result<()> {
+        // First, register any tables from the catalog
+        if let Some(catalog) = &self.catalog {
+            // Find table references in the SQL
+            let table_pattern = regex::Regex::new(r"(?i)FROM\s+([a-zA-Z_][a-zA-Z0-9_]*)").unwrap();
+            for cap in table_pattern.captures_iter(sql) {
+                if let Some(table_match) = cap.get(1) {
+                    let table_name = table_match.as_str();
+                    
+                    // Check if this table exists in the catalog
+                    if let Ok(Some(table_entry)) = catalog.get_table(table_name).await {
+                        info!("Registering table '{}' from catalog", table_name);
+                        self.register_table_from_path(ctx, &table_entry.location, Some(table_name)).await?;
+                    }
+                }
+            }
+        }
+        
         // Look for quoted file paths in FROM clauses
         // Matches patterns like: FROM '/path/to/file.csv' or FROM "s3://bucket/file.parquet"
         let patterns = [

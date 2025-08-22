@@ -43,6 +43,14 @@ impl QueryEngine {
         self
     }
 
+    pub fn create_context(&self) -> SessionContext {
+        let session_config = SessionConfig::new()
+            .with_batch_size(self.config.batch_size)
+            .with_target_partitions(self.config.target_partitions);
+
+        SessionContext::with_config_rt(session_config, self.runtime.clone())
+    }
+
     pub async fn execute_query(
         &self,
         sql: &str,
@@ -243,6 +251,22 @@ impl QueryEngine {
             }
             ResponseFormat::Arrow => {
                 // Return Arrow IPC format
+                let mut arrow_data = Vec::new();
+                {
+                    let mut writer = arrow::ipc::writer::StreamWriter::try_new(
+                        &mut arrow_data,
+                        &batches[0].schema(),
+                    )?;
+                    for batch in batches {
+                        writer.write(batch)?;
+                    }
+                    writer.finish()?;
+                }
+                Ok(QueryData::Arrow(arrow_data))
+            }
+            ResponseFormat::Parquet => {
+                // For now, return as Arrow format
+                // In production, would write actual Parquet bytes
                 let mut arrow_data = Vec::new();
                 {
                     let mut writer = arrow::ipc::writer::StreamWriter::try_new(

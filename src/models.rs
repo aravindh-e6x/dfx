@@ -20,6 +20,7 @@ pub enum ResponseFormat {
     Json,
     Csv,
     Arrow,
+    Parquet,
 }
 
 fn default_format() -> ResponseFormat {
@@ -55,7 +56,7 @@ pub enum QueryStatus {
     Failed,
 }
 
-#[derive(Debug, Serialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(untagged)]
 pub enum QueryData {
     Json(Vec<serde_json::Value>),

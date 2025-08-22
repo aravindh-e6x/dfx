@@ -2,11 +2,14 @@ mod catalog;
 mod config;
 mod engine;
 mod error;
+mod fragments;
 mod handlers;
 mod handlers_v2;
 mod jobs;
 mod models;
+mod partitioning;
 mod server;
+mod staging;
 mod storage;
 
 use clap::Parser;

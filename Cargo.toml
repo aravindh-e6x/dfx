@@ -3,6 +3,14 @@ name = "dfx"
 version = "0.1.0"
 edition = "2021"
 
+[lib]
+name = "dfx"
+path = "src/lib.rs"
+
+[[bin]]
+name = "dfx"
+path = "src/main.rs"
+
 [dependencies]
 # Web framework
 axum = "0.7"
@@ -49,7 +57,15 @@ sqlx = { version = "0.7", features = ["runtime-tokio-native-tls", "sqlite", "mig
 # Async utilities
 dashmap = "5.5"  # Concurrent HashMap for job tracking
 tokio-util = { version = "0.7", features = ["rt"] }
+async-trait = "0.1"
 
 [dev-dependencies]
-reqwest = { version = "0.11", features = ["json"] }
 tempfile = "3.10"
+
+[[test]]
+name = "test_partitioning"
+path = "tests/test_partitioning.rs"
+
+[[test]]
+name = "test_end_to_end_partitioning"
+path = "tests/test_end_to_end_partitioning.rs"

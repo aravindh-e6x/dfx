@@ -1,0 +1,20 @@
+server:
+  host: "0.0.0.0"
+  port: 8080
+  workers: 4
+
+datafusion:
+  target_partitions: 8
+  batch_size: 8192
+  memory_limit_gb: 4.0
+
+storage:
+  default: local
+  local:
+    root_path: "/tmp/dfx"
+  # Uncomment to enable S3
+  # s3:
+  #   region: us-east-1
+  #   # Optional: specify credentials (otherwise uses AWS SDK chain)
+  #   # access_key_id: YOUR_ACCESS_KEY
+  #   # secret_access_key: YOUR_SECRET_KEY
